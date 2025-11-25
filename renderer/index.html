@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>HRMS Time Tracker</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      background: #f5f5f5;
+      color: #333;
+    }
+    .container {
+      padding: 20px;
+    }
+    .header {
+      background: #4a90e2;
+      color: white;
+      padding: 15px;
+      text-align: center;
+      -webkit-app-region: drag;
+    }
+    .status {
+      background: white;
+      padding: 20px;
+      margin: 10px 0;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .status-indicator {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-right: 8px;
+    }
+    .status-indicator.active {
+      background: #4caf50;
+    }
+    .status-indicator.idle {
+      background: #ff9800;
+    }
+    .status-indicator.inactive {
+      background: #f44336;
+    }
+    .timer {
+      font-size: 32px;
+      font-weight: bold;
+      color: #4a90e2;
+      text-align: center;
+      margin: 15px 0;
+      font-family: 'Courier New', monospace;
+    }
+    .current-info {
+      font-size: 14px;
+      color: #666;
+      margin-top: 10px;
+    }
+    .current-info strong {
+      color: #333;
+    }
+    button {
+      background: #4a90e2;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 4px;
+      cursor: pointer;
+      margin: 5px;
+      width: calc(50% - 5px);
+    }
+    button:hover {
+      background: #357abd;
+    }
+    button:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+    select {
+      width: 100%;
+      padding: 10px;
+      margin: 10px 0;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      background: white;
+      cursor: pointer;
+    }
+    select:disabled {
+      background: #f5f5f5;
+      cursor: not-allowed;
+    }
+    .button-group {
+      display: flex;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h2>HRMS Time Tracker</h2>
+  </div>
+  <div class="container">
+    <div class="status">
+      <h3>Status</h3>
+      <p>
+        <span class="status-indicator" id="statusIndicator"></span>
+        <span id="statusText">Not Tracking</span>
+      </p>
+      <div class="timer" id="timer">00:00:00</div>
+      <div class="current-info" id="currentInfo"></div>
+    </div>
+    <div class="status">
+      <h3>Project</h3>
+      <select id="projectSelect">
+        <option value="">No Project</option>
+      </select>
+    </div>
+    <div class="status" id="taskSection" style="display: none;">
+      <h3>Task</h3>
+      <select id="taskSelect">
+        <option value="">No Task</option>
+      </select>
+    </div>
+    <div class="status">
+      <div class="button-group">
+        <button id="startBtn">Start Tracking</button>
+        <button id="stopBtn" disabled>Stop Tracking</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    const { ipcRenderer } = require('electron');
+    
+    let projects = [];
+    let tasks = [];
+    let currentProjectId = null;
+    let currentTaskId = null;
+    let isTracking = false;
+    let startTime = null;
+    let timerInterval = null;
+    
+    // Format time
+    function formatTime(seconds) {
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      const secs = seconds % 60;
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    
+    // Update timer display
+    function updateTimer() {
+      if (isTracking && startTime) {
+        const elapsed = Math.floor((new Date() - startTime) / 1000);
+        document.getElementById('timer').textContent = formatTime(elapsed);
+      } else {
+        document.getElementById('timer').textContent = '00:00:00';
+      }
+    }
+    
+    // Start timer
+    function startTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = setInterval(updateTimer, 1000);
+      updateTimer();
+    }
+    
+    // Stop timer
+    function stopTimer() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      document.getElementById('timer').textContent = '00:00:00';
+    }
+    
+    // Update status
+    async function updateStatus(status) {
+      isTracking = status.isTracking || false;
+      startTime = status.startTime ? new Date(status.startTime) : null;
+      currentProjectId = status.projectId || null;
+      currentTaskId = status.taskId || null;
+      
+      const indicator = document.getElementById('statusIndicator');
+      const text = document.getElementById('statusText');
+      const startBtn = document.getElementById('startBtn');
+      const stopBtn = document.getElementById('stopBtn');
+      const projectSelect = document.getElementById('projectSelect');
+      const taskSelect = document.getElementById('taskSelect');
+      const currentInfo = document.getElementById('currentInfo');
+      const taskSection = document.getElementById('taskSection');
+      
+      if (isTracking) {
+        indicator.className = 'status-indicator ' + (status.isIdle ? 'idle' : 'active');
+        text.textContent = status.isIdle ? 'Tracking (Idle)' : 'Tracking';
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        projectSelect.disabled = true;
+        taskSelect.disabled = true;
+        startTimer();
+      } else {
+        indicator.className = 'status-indicator inactive';
+        text.textContent = 'Not Tracking';
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        projectSelect.disabled = false;
+        taskSelect.disabled = false;
+        stopTimer();
+      }
+      
+      // Update current info
+      if (isTracking) {
+        let info = '';
+        if (currentProjectId) {
+          const project = projects.find(p => p.id === currentProjectId);
+          info += `<strong>Project:</strong> ${project ? project.name : 'Unknown'}`;
+        }
+        if (currentTaskId) {
+          const task = tasks.find(t => t.id === currentTaskId);
+          info += info ? ' | ' : '';
+          info += `<strong>Task:</strong> ${task ? task.name : 'Unknown'}`;
+        }
+        currentInfo.innerHTML = info || 'No project or task selected';
+      } else {
+        currentInfo.innerHTML = '';
+      }
+      
+      // Update project select value and load tasks
+      if (currentProjectId) {
+        projectSelect.value = currentProjectId;
+        await loadTasks(currentProjectId);
+      } else {
+        projectSelect.value = '';
+        taskSection.style.display = 'none';
+        tasks = [];
+      }
+      
+      // Update task select value after tasks are loaded
+      // Use setTimeout to ensure DOM is updated and tasks are loaded
+      setTimeout(() => {
+        if (currentTaskId && tasks.length > 0) {
+          const taskExists = tasks.find(t => t.id === currentTaskId);
+          if (taskExists) {
+            taskSelect.value = currentTaskId;
+          } else {
+            taskSelect.value = '';
+            currentTaskId = null;
+          }
+        } else {
+          taskSelect.value = '';
+        }
+        // Ensure task select is enabled if not tracking
+        if (!isTracking) {
+          taskSelect.disabled = false;
+        }
+      }, 150);
+    }
+    
+    // Load projects
+    async function loadProjects() {
+      try {
+        projects = await ipcRenderer.invoke('get-projects');
+        const select = document.getElementById('projectSelect');
+        
+        // Clear existing options except "No Project"
+        select.innerHTML = '<option value="">No Project</option>';
+        
+        if (projects && projects.length > 0) {
+          projects.forEach(project => {
+            const option = document.createElement('option');
+            option.value = project.id;
+            option.textContent = project.name;
+            select.appendChild(option);
+          });
+        }
+      } catch (error) {
+        console.error('Error loading projects:', error);
+      }
+    }
+    
+    // Load tasks for a project
+    async function loadTasks(projectId) {
+      if (!projectId) {
+        document.getElementById('taskSection').style.display = 'none';
+        tasks = [];
+        return;
+      }
+      
+      try {
+        tasks = await ipcRenderer.invoke('get-tasks', projectId);
+        const select = document.getElementById('taskSelect');
+        const taskSection = document.getElementById('taskSection');
+        
+        // Clear existing options except "No Task"
+        select.innerHTML = '<option value="">No Task</option>';
+        
+        if (tasks && tasks.length > 0) {
+          tasks.forEach(task => {
+            const option = document.createElement('option');
+            option.value = task.id;
+            option.textContent = task.name;
+            // Store projectId in data attribute for later use
+            // Task can have projectId directly or through project object
+            const taskProjectId = task.projectId || (task.project && task.project.id);
+            if (taskProjectId) {
+              option.setAttribute('data-project-id', taskProjectId);
+            }
+            select.appendChild(option);
+          });
+        }
+        
+        // Always show task section when a project is selected, even if no tasks
+        taskSection.style.display = 'block';
+        
+        // Ensure the select is enabled if not tracking
+        if (!isTracking) {
+          select.disabled = false;
+        }
+      } catch (error) {
+        console.error('Error loading tasks:', error);
+        const taskSection = document.getElementById('taskSection');
+        taskSection.style.display = 'none';
+        tasks = [];
+      }
+    }
+    
+    // Load projects when page loads
+    loadProjects();
+    
+    // Reload projects when requested
+    ipcRenderer.on('reload-projects', () => {
+      loadProjects();
+    });
+    
+    // Handle project selection change
+    document.getElementById('projectSelect').addEventListener('change', async (e) => {
+      const projectId = e.target.value;
+      if (projectId) {
+        await loadTasks(projectId);
+        if (!isTracking) {
+          ipcRenderer.send('set-project', projectId);
+        }
+      } else {
+        document.getElementById('taskSection').style.display = 'none';
+        tasks = [];
+        if (!isTracking) {
+          ipcRenderer.send('set-project', '');
+        }
+      }
+    });
+    
+    // Handle task selection change
+    document.getElementById('taskSelect').addEventListener('change', (e) => {
+      const taskId = e.target.value;
+      currentTaskId = taskId || null;
+      if (!isTracking) {
+        ipcRenderer.send('set-task', taskId || null);
+      }
+    });
+    
+    // Start tracking
+    document.getElementById('startBtn').addEventListener('click', async () => {
+      const projectId = document.getElementById('projectSelect').value;
+      const taskId = document.getElementById('taskSelect').value;
+      
+      // If a task is selected, ensure we have the correct projectId from the task
+      let finalProjectId = projectId || null;
+      if (taskId) {
+        // Get projectId from task option's data attribute or from tasks array
+        const taskSelect = document.getElementById('taskSelect');
+        const selectedOption = taskSelect.options[taskSelect.selectedIndex];
+        const taskProjectId = selectedOption.getAttribute('data-project-id');
+        
+        if (taskProjectId) {
+          finalProjectId = taskProjectId;
+          // Update the project select to match if it's not already set
+          if (!projectId) {
+            document.getElementById('projectSelect').value = taskProjectId;
+          }
+        } else {
+          // Fallback: find task in array
+          const task = tasks.find(t => t.id === taskId);
+          if (task && task.projectId) {
+            finalProjectId = task.projectId;
+            if (!projectId) {
+              document.getElementById('projectSelect').value = task.projectId;
+            }
+          }
+        }
+      }
+      
+      console.log('Starting tracking with projectId:', finalProjectId, 'taskId:', taskId);
+      ipcRenderer.send('start-tracking', finalProjectId || null, taskId || null);
+    });
+    
+    // Stop tracking
+    document.getElementById('stopBtn').addEventListener('click', () => {
+      ipcRenderer.send('stop-tracking');
+    });
+    
+    // Listen for status updates
+    ipcRenderer.on('status-update', async (event, status) => {
+      await updateStatus(status);
+    });
+    
+    // Listen for tracking errors
+    ipcRenderer.on('tracking-error', (event, error) => {
+      console.error('Tracking error:', error);
+      alert('Error starting tracking: ' + error.message);
+    });
+  </script>
+</body>
+</html>
